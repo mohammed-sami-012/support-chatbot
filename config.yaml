@@ -2,14 +2,18 @@ rag:
   chunk_words: 400
   chunk_overlap: 50
   top_k: 5
-  min_similarity: 0.35
+  min_similarity: 0.78
   embedding_model: intfloat/multilingual-e5-small
   chroma_path: ./chroma_db
 
 llm:
   provider: groq
+  model: openai/gpt-oss-120b
   timeout_seconds: 30
   max_retries: 3
 
 security:
   default_access_level: public
+  role_access:
+    customer: [public]
+    agent: [public, internal]
