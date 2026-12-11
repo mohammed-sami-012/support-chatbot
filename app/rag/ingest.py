@@ -4,11 +4,10 @@ import re
 
 import chromadb
 import yaml
-from sentence_transformers import SentenceTransformer
 
 from app.config import CONFIG, ROOT
+from app.embeddings import collection_name, embed_documents
 
-COLLECTION = "support_docs"
 DOCS_DIR = ROOT / "data" / "docs"
 REQUIRED = ["doc_id", "version", "product", "region",
             "access_level", "effective_date", "expiry_date"]
@@ -48,17 +47,15 @@ def chunk_text(body: str, size: int, overlap: int) -> list[str]:
 
 def ingest(reset: bool = False) -> None:
     cfg = CONFIG["rag"]
-    model = SentenceTransformer(cfg["embedding_model"])
+    name = collection_name()
     client = chromadb.PersistentClient(path=str(ROOT / cfg["chroma_path"]))
 
     if reset:
         try:
-            client.delete_collection(COLLECTION)
+            client.delete_collection(name)
         except Exception:
             pass
-    col = client.get_or_create_collection(
-        COLLECTION, metadata={"hnsw:space": "cosine"}
-    )
+    col = client.get_or_create_collection(name, metadata={"hnsw:space": "cosine"})
 
     loaded, quarantined = 0, []
     for path in sorted(DOCS_DIR.glob("*.md")):
@@ -69,12 +66,8 @@ def ingest(reset: bool = False) -> None:
             continue
 
         chunks = chunk_text(body, cfg["chunk_words"], cfg["chunk_overlap"])
-        # e5 models expect this prefix on documents
-        embeddings = model.encode(
-            [f"passage: {c}" for c in chunks], normalize_embeddings=True
-        ).tolist()
+        embeddings = embed_documents(chunks)
 
-        file_hash = hashlib.sha256(path.read_bytes()).hexdigest()
         base = {
             "doc_id": str(meta["doc_id"]),
             "version": int(meta["version"]),
@@ -86,7 +79,7 @@ def ingest(reset: bool = False) -> None:
             "effective_int": date_to_int(meta["effective_date"]),
             "expiry_int": date_to_int(meta["expiry_date"]),
             "source_file": path.name,
-            "content_hash": file_hash,
+            "content_hash": hashlib.sha256(path.read_bytes()).hexdigest(),
         }
         col.upsert(
             ids=[f"{base['doc_id']}-v{base['version']}-{i}" for i in range(len(chunks))],
@@ -97,9 +90,9 @@ def ingest(reset: bool = False) -> None:
         loaded += 1
         print(f"  loaded {path.name}: {len(chunks)} chunk(s)")
 
-    print(f"\nDone. {loaded} documents loaded, {col.count()} chunks in database.")
-    for name, reason in quarantined:
-        print(f"  QUARANTINED {name}: {reason}")
+    print(f"\nDone. {loaded} documents loaded, {col.count()} chunks in '{name}'.")
+    for fname, reason in quarantined:
+        print(f"  QUARANTINED {fname}: {reason}")
 
 
 if __name__ == "__main__":

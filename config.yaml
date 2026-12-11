@@ -2,8 +2,6 @@ rag:
   chunk_words: 400
   chunk_overlap: 50
   top_k: 5
-  min_similarity: 0.78
-  embedding_model: intfloat/multilingual-e5-small
   chroma_path: ./chroma_db
 
 llm:
@@ -17,3 +15,12 @@ security:
   role_access:
     customer: [public]
     agent: [public, internal]
+
+embedding:
+  provider: local            # local = your PC, gemini = production
+  local_model: intfloat/multilingual-e5-small
+  gemini_model: gemini-embedding-001
+  gemini_dimensions: 768
+  min_similarity:
+    local: 0.78
+    gemini: 0.59     # the suggested value           # temporary, we tune this in step 7

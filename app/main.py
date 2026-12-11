@@ -10,15 +10,14 @@ from pydantic import BaseModel, Field
 
 from app.rag import retrieve as retrieval
 from app.rag.answer import answer
+from app.rag.ingest import ingest
 
 STATIC_DIR = Path(__file__).parent / "static"
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # Load the embedding model and database once at startup,
-    # so the first user request isn't slow.
-    retrieval._get_model()
+    ingest()                      # build/refresh the vector database
     retrieval._get_collection()
     yield
 

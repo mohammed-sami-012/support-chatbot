@@ -1,27 +1,22 @@
 from datetime import date
 
 import chromadb
-from sentence_transformers import SentenceTransformer
 
 from app.config import CONFIG, ROOT
-from app.rag.ingest import COLLECTION, date_to_int
+from app.embeddings import collection_name, embed_query, min_similarity
+from app.rag.ingest import date_to_int
 
-_model = None
 _collection = None
-
-
-def _get_model():
-    global _model
-    if _model is None:
-        _model = SentenceTransformer(CONFIG["rag"]["embedding_model"])
-    return _model
+_collection_for = None
 
 
 def _get_collection():
-    global _collection
-    if _collection is None:
+    global _collection, _collection_for
+    name = collection_name()
+    if _collection is None or _collection_for != name:
         client = chromadb.PersistentClient(path=str(ROOT / CONFIG["rag"]["chroma_path"]))
-        _collection = client.get_collection(COLLECTION)
+        _collection = client.get_collection(name)
+        _collection_for = name
     return _collection
 
 
@@ -46,7 +41,6 @@ def retrieve(query: str, role: str = "customer", region: str = "IN",
     """Return the best valid chunks for a question.
 
     as_of: the date the policy must be valid on. Defaults to today.
-           Pass a date for historical questions or simulated time changes.
     """
     cfg = CONFIG["rag"]
     top_k = top_k or cfg["top_k"]
@@ -54,8 +48,7 @@ def retrieve(query: str, role: str = "customer", region: str = "IN",
     col = _get_collection()
     where = _valid_filter(role, region, as_of_int)
 
-    # 1. Newest valid version of every document, regardless of similarity,
-    #    so an older overlapping version can never win by accident.
+    # 1. Newest valid version of every document, regardless of similarity.
     valid = col.get(where=where, include=["metadatas"])
     latest: dict[str, int] = {}
     for m in valid["metadatas"]:
@@ -64,18 +57,18 @@ def retrieve(query: str, role: str = "customer", region: str = "IN",
         return []
 
     # 2. Semantic search among valid chunks only.
-    emb = _get_model().encode([f"query: {query}"], normalize_embeddings=True).tolist()
     res = col.query(
-        query_embeddings=emb,
+        query_embeddings=[embed_query(query)],
         n_results=min(top_k * 3, len(valid["ids"])),
         where=where,
         include=["documents", "metadatas", "distances"],
     )
 
+    threshold = min_similarity()
     hits = []
     for text, meta, dist in zip(res["documents"][0], res["metadatas"][0], res["distances"][0]):
-        score = 1 - dist  # cosine distance -> similarity
-        if score < cfg["min_similarity"]:
+        score = 1 - dist
+        if score < threshold:
             continue
         if meta["version"] != latest[meta["doc_id"]]:
             continue
